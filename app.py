@@ -11,13 +11,9 @@ def db():
     conn.execute("""
         CREATE TABLE IF NOT EXISTS products (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL,
-            url TEXT,
-            price REAL,
-            commission REAL,
-            category TEXT,
-            notes TEXT,
-            created_at TEXT
+            name TEXT NOT NULL, url TEXT, price REAL, commission_rate REAL,
+            commission_value REAL, category TEXT, rating REAL, reviews INTEGER,
+            notes TEXT, score INTEGER, created_at TEXT
         )
     """)
     conn.commit()
@@ -26,177 +22,117 @@ def db():
 def money(v):
     return f"R$ {v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
-def generate_copy(name, category, price, commission, notes):
-    price_text = money(price) if price is not None else "consulte o preço atual"
-    detail = f" Categoria: {category}." if category else ""
-    note = f" Informação adicional: {notes}." if notes else ""
-    title = f"Confira: {name}"
-    description = (
-        f"Está procurando {name.lower()}? Confira os detalhes, veja as avaliações "
-        f"e compare as condições antes de comprar.{detail}{note} "
-        f"Preço informado: {price_text}. Disponibilidade e preço podem mudar; "
-        f"confirme tudo na página da loja. Link de afiliado: [INSIRA SEU LINK AUTORIZADO]."
-    )
-    social = (
-        f"🛍️ Achado para conferir: {name}!\n"
-        f"Veja fotos, avaliações e detalhes na loja.\n"
-        f"Preço cadastrado: {price_text} (pode mudar).\n"
-        f"Confira aqui: [INSIRA SEU LINK AUTORIZADO]\n"
-        f"#publi #afiliado"
-    )
-    image_prompt = (
-        f"Crie uma imagem promocional quadrada, limpa e moderna para divulgar {name}. "
-        f"Categoria: {category or 'não informada'}. Mostre o produto de forma fiel, "
-        f"sem inventar características, marcas, descontos, avaliações ou preços. "
-        f"Deixe espaço para inserir depois um título curto e uma chamada para conferir. "
-        f"Não inclua logotipos falsos nem alegações não verificadas."
-    )
-    return title, description, social, image_prompt
+def score_product(price, rate, rating, reviews):
+    score = 0
+    # Pontuação indicativa; não representa garantia de vendas.
+    if price > 0:
+        score += 15
+        if price <= 50: score += 15
+        elif price <= 150: score += 12
+        elif price <= 300: score += 8
+        else: score += 4
+    if rate > 0:
+        score += min(25, int(rate * 2.5))
+    if rating > 0:
+        score += min(25, int(rating * 5))
+    if reviews > 0:
+        score += 10 if reviews >= 100 else 6 if reviews >= 20 else 3
+    return min(score, 100)
 
-def save_product(name, url, price, rate, category, notes):
-    commission = price * rate / 100
-    conn = db()
-    conn.execute(
-        """INSERT INTO products(name,url,price,commission,category,notes,created_at)
-           VALUES(?,?,?,?,?,?,?)""",
-        (name.strip(), url.strip(), price, commission, category.strip(),
-         notes.strip(), datetime.now().isoformat(timespec="minutes"))
-    )
-    conn.commit()
-    conn.close()
-    return commission
+def recommendation(score):
+    if score >= 75: return "Boa oportunidade para investigar"
+    if score >= 50: return "Oportunidade intermediária"
+    return "Precisa de mais análise"
 
-st.set_page_config(page_title="VendaBot AI", page_icon="🛍️", layout="wide")
+st.set_page_config(page_title="VendaBot AI v3", page_icon="🛍️", layout="wide")
 st.title("🛍️ VendaBot AI")
-st.caption("Versão 2 • pesquisa assistida, análise e criação de anúncios")
+st.caption("Versão 3 • pesquisa assistida e análise de oportunidades")
 
 with st.sidebar:
-    st.header("Sobre o projeto")
-    st.write("O VendaBot ajuda a pesquisar, organizar e preparar anúncios de produtos.")
-    st.info(
-        "A busca abre os resultados da Shopee no navegador. O app ainda não lê "
-        "automaticamente preços, estoque ou comissões e não cria links de afiliado."
-    )
-    st.caption("Não informe senhas, documentos ou dados bancários.")
+    st.header("Sobre esta versão")
+    st.write("A busca abre a pesquisa da loja. O app ainda não coleta automaticamente preços, avaliações ou comissões.")
+    st.info("A coleta automática exige integração/API oficial autorizada da Shopee. Não use robôs de raspagem nem informe senhas.")
+    st.caption("Preço, avaliação e comissão devem ser conferidos na página oficial. Pontuação é apenas indicativa.")
 
-tab_search, tab_add, tab_saved = st.tabs(
-    ["🔎 Caçar produtos", "➕ Analisar produto", "📚 Produtos salvos"]
-)
+tab_search, tab_analyze, tab_saved = st.tabs(["🔎 Buscar produtos", "📊 Analisar produto", "📚 Produtos salvos"])
 
 with tab_search:
-    st.subheader("Encontre produtos para avaliar")
-    st.write(
-        "Digite o que procura. O botão abre uma pesquisa na Shopee; depois confira "
-        "manualmente preço, avaliações, vendedor, disponibilidade e regras."
-    )
-    with st.form("search_form"):
-        keyword = st.text_input(
-            "O que você quer encontrar?",
-            placeholder="Ex.: suporte para notebook, fone bluetooth, organizador"
-        )
-        category_filter = st.selectbox(
-            "Categoria",
-            ["Todas", "Tecnologia", "Casa e decoração", "Beleza", "Acessórios",
-             "Games", "Moda", "Papelaria", "Outras"]
-        )
-        search_clicked = st.form_submit_button("🔎 CAÇAR PRODUTOS", type="primary")
-    if search_clicked:
-        if not keyword.strip():
-            st.warning("Digite o nome de um produto ou uma palavra-chave.")
+    st.subheader("Pesquisar na Shopee")
+    keyword = st.text_input("O que você quer encontrar?", placeholder="Ex.: fone bluetooth")
+    category = st.selectbox("Categoria", ["Todas", "Eletrônicos", "Casa", "Moda", "Beleza", "Esportes", "Acessórios"])
+    if st.button("🔎 BUSCAR NA SHOPEE", type="primary"):
+        if keyword.strip():
+            url = "https://shopee.com.br/search?keyword=" + quote_plus(keyword.strip())
+            st.link_button("Abrir resultados da Shopee", url)
+            st.caption("Depois confira os dados do anúncio e cadastre-os na aba Analisar produto.")
         else:
-            query = keyword.strip()
-            if category_filter != "Todas":
-                query = f"{query} {category_filter}"
-            search_url = "https://shopee.com.br/search?keyword=" + quote_plus(query)
-            st.success("Pesquisa pronta! Abra os resultados e escolha um produto para conferir.")
-            st.link_button("Abrir resultados na Shopee", search_url)
-            st.caption(
-                "Esta é uma pesquisa assistida, não uma coleta automática. "
-                "Nenhum preço, comissão ou avaliação foi verificado pelo VendaBot."
-            )
-    st.divider()
-    st.subheader("Como transformar um resultado em oportunidade")
-    st.markdown(
-        "1. Abra os resultados da Shopee.\n"
-        "2. Confira se o produto, vendedor, preço e avaliações são confiáveis.\n"
-        "3. Copie o link da página do produto.\n"
-        "4. Vá em **Analisar produto** e informe os dados confirmados.\n"
-        "5. O VendaBot calcula uma estimativa e prepara um rascunho de divulgação."
-    )
+            st.warning("Digite o nome de um produto para pesquisar.")
 
-with tab_add:
-    st.subheader("Cadastrar e analisar produto")
+with tab_analyze:
+    st.subheader("Cadastrar dados do anúncio")
+    st.write("Preencha com informações que você conferiu na página do produto.")
     with st.form("product_form"):
-        name = st.text_input("Nome do produto", placeholder="Ex.: Suporte ajustável para notebook")
-        url = st.text_input("Link da página do produto (opcional)")
+        name = st.text_input("Nome do produto")
+        url = st.text_input("Link do produto")
         c1, c2 = st.columns(2)
         with c1:
-            price = st.number_input("Preço anunciado (R$)", min_value=0.0, value=0.0, step=1.0)
+            price = st.number_input("Preço atual (R$)", min_value=0.0, value=0.0, step=1.0)
+            rate = st.number_input("Comissão (%) — se conhecida", min_value=0.0, max_value=100.0, value=0.0, step=0.5)
         with c2:
-            rate = st.number_input("Comissão estimada (%)", min_value=0.0, max_value=100.0, value=0.0, step=0.5)
-        category = st.text_input("Categoria", placeholder="Ex.: Acessórios")
-        notes = st.text_area(
-            "Informações verificadas (opcional)",
-            placeholder="Características confirmadas na página..."
-        )
-        submitted = st.form_submit_button("Analisar e salvar", type="primary")
+            rating = st.number_input("Nota do produto (0 a 5)", min_value=0.0, max_value=5.0, value=0.0, step=0.1)
+            reviews = st.number_input("Quantidade de avaliações", min_value=0, value=0, step=1)
+        cat = st.text_input("Categoria")
+        notes = st.text_area("Informações verificadas")
+        submitted = st.form_submit_button("ANALISAR E SALVAR", type="primary")
 
     if submitted:
         if not name.strip():
             st.error("Informe o nome do produto.")
         else:
-            commission = save_product(name, url, price, rate, category, notes)
+            commission = price * rate / 100
+            score = score_product(price, rate, rating, reviews)
+            conn = db()
+            conn.execute("""
+                INSERT INTO products(name,url,price,commission_rate,commission_value,category,rating,reviews,notes,score,created_at)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?)
+            """, (name.strip(), url.strip(), price, rate, commission, cat.strip(), rating, reviews, notes.strip(), score, datetime.now().isoformat(timespec="minutes")))
+            conn.commit()
+            conn.close()
             st.session_state["latest"] = {
-                "name": name.strip(), "price": price, "commission": commission,
-                "category": category.strip(), "notes": notes.strip()
+                "name": name.strip(), "price": price, "rate": rate, "commission": commission,
+                "rating": rating, "reviews": reviews, "category": cat.strip(), "notes": notes.strip(), "score": score
             }
-            st.success("Produto salvo e analisado!")
+            st.success("Produto analisado e salvo!")
 
     item = st.session_state.get("latest")
     if item:
         st.divider()
-        st.subheader("Resultado da análise")
+        st.subheader("Resultado")
         a, b, c = st.columns(3)
-        a.metric("Preço cadastrado", money(item["price"]))
-        b.metric("Comissão estimada por venda", money(item["commission"]))
-        b.caption("Estimativa baseada no percentual informado; não é garantia de ganho.")
-        c.metric("Categoria", item["category"] or "Não informada")
-        title, description, social, image_prompt = generate_copy(
-            item["name"], item["category"], item["price"],
-            item["commission"], item["notes"]
-        )
-        st.markdown("#### Título sugerido")
-        st.code(title)
-        st.markdown("#### Descrição sugerida")
-        st.code(description)
-        st.markdown("#### Texto para rede social")
-        st.code(social)
-        st.markdown("#### Prompt para criar imagem promocional")
-        st.code(image_prompt)
-        st.caption(
-            "Revise o texto. Use apenas informações confirmadas e seu link de afiliado "
-            "válido quando tiver acesso ao programa."
-        )
+        a.metric("Preço informado", money(item["price"]))
+        b.metric("Comissão estimada", money(item["commission"]))
+        c.metric("Pontuação indicativa", f'{item["score"]}/100')
+        st.write("**Avaliação:** " + recommendation(item["score"]))
+        st.caption("A comissão só é uma estimativa quando a taxa foi informada. Não é promessa de ganho.")
+        st.markdown("**Texto sugerido para divulgação**")
+        promo = f'🛍️ Confira {item["name"]}! Veja fotos, avaliações e condições atualizadas na página da loja.\\n{item["notes"]}\\nLink: {item["url"] or "[adicione seu link autorizado]"}\\n#publi #afiliado'
+        st.code(promo)
+        st.caption("Revise o texto e identifique publicidade/afiliado conforme as regras da plataforma.")
 
 with tab_saved:
     st.subheader("Histórico de produtos")
     conn = db()
-    rows = conn.execute(
-        "SELECT id,name,url,price,commission,category,created_at "
-        "FROM products ORDER BY id DESC"
-    ).fetchall()
+    rows = conn.execute("SELECT id,name,url,price,commission_value,score,created_at FROM products ORDER BY id DESC").fetchall()
     conn.close()
     if not rows:
-        st.info("Ainda não há produtos salvos. Pesquise ou cadastre o primeiro.")
+        st.info("Nenhum produto salvo ainda.")
     else:
         for row in rows:
-            pid, pname, purl, pprice, pcomm, pcat, created = row
-            with st.expander(f"{pname} • {money(pprice or 0)}"):
-                st.write(f"**Comissão estimada:** {money(pcomm or 0)}")
-                st.write(f"**Categoria:** {pcat or 'Não informada'}")
-                st.write(f"**Cadastrado:** {created}")
-                if purl:
-                    st.write(f"**Link:** {purl}")
+            pid, pname, purl, pprice, pcomm, pscore, created = row
+            with st.expander(f"{pname} • {money(pprice or 0)} • Nota {pscore}/100"):
+                st.write(f"Comissão estimada: {money(pcomm or 0)}")
+                st.write(f"Cadastro: {created}")
+                if purl: st.write(purl)
                 if st.button("Excluir produto", key=f"del_{pid}"):
                     conn = db()
                     conn.execute("DELETE FROM products WHERE id=?", (pid,))
