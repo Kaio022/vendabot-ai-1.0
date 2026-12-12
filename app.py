@@ -2,6 +2,7 @@ import streamlit as st
 import sqlite3
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote_plus
 
 DB = Path("vendabot.db")
 
@@ -27,7 +28,6 @@ def money(v):
 
 def generate_copy(name, category, price, commission, notes):
     price_text = money(price) if price is not None else "consulte o preço atual"
-    comm_text = money(commission) if commission is not None else "a confirmar"
     detail = f" Categoria: {category}." if category else ""
     note = f" Informação adicional: {notes}." if notes else ""
     title = f"Confira: {name}"
@@ -51,22 +51,81 @@ def generate_copy(name, category, price, commission, notes):
         f"Deixe espaço para inserir depois um título curto e uma chamada para conferir. "
         f"Não inclua logotipos falsos nem alegações não verificadas."
     )
-    return title, description, social, image_prompt, comm_text
+    return title, description, social, image_prompt
+
+def save_product(name, url, price, rate, category, notes):
+    commission = price * rate / 100
+    conn = db()
+    conn.execute(
+        """INSERT INTO products(name,url,price,commission,category,notes,created_at)
+           VALUES(?,?,?,?,?,?,?)""",
+        (name.strip(), url.strip(), price, commission, category.strip(),
+         notes.strip(), datetime.now().isoformat(timespec="minutes"))
+    )
+    conn.commit()
+    conn.close()
+    return commission
 
 st.set_page_config(page_title="VendaBot AI", page_icon="🛍️", layout="wide")
 st.title("🛍️ VendaBot AI")
-st.caption("Primeira versão • painel de pesquisa e criação de anúncios para afiliados")
+st.caption("Versão 2 • pesquisa assistida, análise e criação de anúncios")
 
 with st.sidebar:
     st.header("Sobre o projeto")
-    st.write("Esta versão é um protótipo. Os dados de produto e comissão são informados manualmente.")
-    st.info("Não conecta nem publica automaticamente na Shopee. Use somente links e recursos de afiliado autorizados.")
-    st.caption("Não insira senhas, documentos ou dados bancários aqui.")
+    st.write("O VendaBot ajuda a pesquisar, organizar e preparar anúncios de produtos.")
+    st.info(
+        "A busca abre os resultados da Shopee no navegador. O app ainda não lê "
+        "automaticamente preços, estoque ou comissões e não cria links de afiliado."
+    )
+    st.caption("Não informe senhas, documentos ou dados bancários.")
 
-tab1, tab2 = st.tabs(["➕ Analisar produto", "📚 Produtos salvos"])
+tab_search, tab_add, tab_saved = st.tabs(
+    ["🔎 Caçar produtos", "➕ Analisar produto", "📚 Produtos salvos"]
+)
 
-with tab1:
-    st.subheader("Cadastrar oportunidade")
+with tab_search:
+    st.subheader("Encontre produtos para avaliar")
+    st.write(
+        "Digite o que procura. O botão abre uma pesquisa na Shopee; depois confira "
+        "manualmente preço, avaliações, vendedor, disponibilidade e regras."
+    )
+    with st.form("search_form"):
+        keyword = st.text_input(
+            "O que você quer encontrar?",
+            placeholder="Ex.: suporte para notebook, fone bluetooth, organizador"
+        )
+        category_filter = st.selectbox(
+            "Categoria",
+            ["Todas", "Tecnologia", "Casa e decoração", "Beleza", "Acessórios",
+             "Games", "Moda", "Papelaria", "Outras"]
+        )
+        search_clicked = st.form_submit_button("🔎 CAÇAR PRODUTOS", type="primary")
+    if search_clicked:
+        if not keyword.strip():
+            st.warning("Digite o nome de um produto ou uma palavra-chave.")
+        else:
+            query = keyword.strip()
+            if category_filter != "Todas":
+                query = f"{query} {category_filter}"
+            search_url = "https://shopee.com.br/search?keyword=" + quote_plus(query)
+            st.success("Pesquisa pronta! Abra os resultados e escolha um produto para conferir.")
+            st.link_button("Abrir resultados na Shopee", search_url)
+            st.caption(
+                "Esta é uma pesquisa assistida, não uma coleta automática. "
+                "Nenhum preço, comissão ou avaliação foi verificado pelo VendaBot."
+            )
+    st.divider()
+    st.subheader("Como transformar um resultado em oportunidade")
+    st.markdown(
+        "1. Abra os resultados da Shopee.\n"
+        "2. Confira se o produto, vendedor, preço e avaliações são confiáveis.\n"
+        "3. Copie o link da página do produto.\n"
+        "4. Vá em **Analisar produto** e informe os dados confirmados.\n"
+        "5. O VendaBot calcula uma estimativa e prepara um rascunho de divulgação."
+    )
+
+with tab_add:
+    st.subheader("Cadastrar e analisar produto")
     with st.form("product_form"):
         name = st.text_input("Nome do produto", placeholder="Ex.: Suporte ajustável para notebook")
         url = st.text_input("Link da página do produto (opcional)")
@@ -76,21 +135,17 @@ with tab1:
         with c2:
             rate = st.number_input("Comissão estimada (%)", min_value=0.0, max_value=100.0, value=0.0, step=0.5)
         category = st.text_input("Categoria", placeholder="Ex.: Acessórios")
-        notes = st.text_area("Informações verificadas (opcional)", placeholder="Características confirmadas na página...")
+        notes = st.text_area(
+            "Informações verificadas (opcional)",
+            placeholder="Características confirmadas na página..."
+        )
         submitted = st.form_submit_button("Analisar e salvar", type="primary")
 
     if submitted:
         if not name.strip():
             st.error("Informe o nome do produto.")
         else:
-            commission = price * rate / 100
-            conn = db()
-            conn.execute(
-                "INSERT INTO products(name,url,price,commission,category,notes,created_at) VALUES(?,?,?,?,?,?,?)",
-                (name.strip(), url.strip(), price, commission, category.strip(), notes.strip(), datetime.now().isoformat(timespec="minutes"))
-            )
-            conn.commit()
-            conn.close()
+            commission = save_product(name, url, price, rate, category, notes)
             st.session_state["latest"] = {
                 "name": name.strip(), "price": price, "commission": commission,
                 "category": category.strip(), "notes": notes.strip()
@@ -101,14 +156,14 @@ with tab1:
     if item:
         st.divider()
         st.subheader("Resultado da análise")
-        commission = item["commission"]
         a, b, c = st.columns(3)
         a.metric("Preço cadastrado", money(item["price"]))
-        b.metric("Comissão estimada por venda", money(commission))
-        b.caption("Estimativa, não garantia de ganho.")
+        b.metric("Comissão estimada por venda", money(item["commission"]))
+        b.caption("Estimativa baseada no percentual informado; não é garantia de ganho.")
         c.metric("Categoria", item["category"] or "Não informada")
-        title, description, social, image_prompt, _ = generate_copy(
-            item["name"], item["category"], item["price"], commission, item["notes"]
+        title, description, social, image_prompt = generate_copy(
+            item["name"], item["category"], item["price"],
+            item["commission"], item["notes"]
         )
         st.markdown("#### Título sugerido")
         st.code(title)
@@ -118,17 +173,21 @@ with tab1:
         st.code(social)
         st.markdown("#### Prompt para criar imagem promocional")
         st.code(image_prompt)
-        st.caption("O texto é um rascunho automático. Revise informações, regras de divulgação e inclua apenas seu link de afiliado válido.")
+        st.caption(
+            "Revise o texto. Use apenas informações confirmadas e seu link de afiliado "
+            "válido quando tiver acesso ao programa."
+        )
 
-with tab2:
-    st.subheader("Histórico")
+with tab_saved:
+    st.subheader("Histórico de produtos")
     conn = db()
     rows = conn.execute(
-        "SELECT id,name,url,price,commission,category,created_at FROM products ORDER BY id DESC"
+        "SELECT id,name,url,price,commission,category,created_at "
+        "FROM products ORDER BY id DESC"
     ).fetchall()
     conn.close()
     if not rows:
-        st.info("Ainda não há produtos salvos. Cadastre o primeiro na aba anterior.")
+        st.info("Ainda não há produtos salvos. Pesquise ou cadastre o primeiro.")
     else:
         for row in rows:
             pid, pname, purl, pprice, pcomm, pcat, created = row
